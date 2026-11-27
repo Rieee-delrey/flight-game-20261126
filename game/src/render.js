@@ -2,6 +2,14 @@
 // rides behind the plane and everything — ground, river, fields, runway,
 // rings, ridges — is projected from the same pinhole, so the picture
 // holds together when the pilot banks and turns.
+//
+// Visual pass two: the valley used to read as flat colour slabs — a black
+// band at the horizon where nothing was painted, paper triangles for
+// mountains, grey ellipses for clouds. This pass gives the dusk depth:
+// a warm haze under the horizon, two-tone clouds lit by the low sun,
+// snow on the high peaks, strata on the walls, hedgerows, hay bales and
+// farmhouses on the patchwork, a river with a sun glint, and a bigger
+// aircraft with a soft shadow and wingtip trails.
 import { FIELD, PALETTE, VALLEY_HALF } from './config.js';
 import { riverXAt } from './course.js';
 
@@ -64,15 +72,36 @@ function drawSky(ctx, cam, time) {
   ctx.arc(sunX, 128, 30, 0, Math.PI * 2);
   ctx.fill();
 
-  // Slow clouds, drifting with the wind and the heading.
-  ctx.fillStyle = 'rgba(242, 234, 216, 0.5)';
+  // Slow clouds, drifting with the wind and the heading. Each one is
+  // two ellipses: a pale top and a warm underside lit by the low sun,
+  // so they read as cloud and not as grey paper.
   for (const cloud of CLOUDS) {
     const drift = ((time * 6 + cloud.x) % (FIELD.width + 260)) - 130;
     const x = drift - cam.heading * 120;
+    ctx.fillStyle = 'rgba(255, 190, 130, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(x, cloud.y + 7, cloud.r, cloud.r * 0.3, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(242, 234, 216, 0.5)';
     ctx.beginPath();
     ctx.ellipse(x, cloud.y, cloud.r, cloud.r * 0.32, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+/**
+ * Warm dusk haze from the horizon to the bottom of the frame, painted
+ * before the ridges and the ground: it is the valley floor in the far
+ * distance, and it stops the page's dark background showing through as
+ * a black band wherever no ground quad reaches.
+ */
+function drawDistantHaze(ctx) {
+  const haze = ctx.createLinearGradient(0, FIELD.horizonY - 8, 0, FIELD.height);
+  haze.addColorStop(0, 'rgba(232, 165, 107, 0.9)');
+  haze.addColorStop(0.3, 'rgba(168, 118, 74, 0.92)');
+  haze.addColorStop(1, 'rgba(74, 86, 56, 0.96)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, FIELD.horizonY - 8, FIELD.width, FIELD.height - FIELD.horizonY + 8);
 }
 
 function drawRidge(ctx, cam, ridge, colour, z) {
@@ -89,26 +118,47 @@ function drawRidge(ctx, cam, ridge, colour, z) {
   ctx.lineTo(points[points.length - 1].x, FIELD.horizonY + 2);
   ctx.closePath();
   ctx.fill();
+  // Snow on the high peaks: a small pale cap on each tall summit, so
+  // the ridge reads as mountains and not as a paper skyline.
+  ctx.fillStyle = 'rgba(242, 236, 222, 0.9)';
+  for (let i = 0; i < ridge.length; i += 1) {
+    if (ridge[i].h < 130) continue;
+    const p = points[i];
+    if (!p) continue;
+    const w = Math.max(4, 11 * p.scale);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x - w, p.y + w * 0.9);
+    ctx.lineTo(p.x + w, p.y + w * 0.9);
+    ctx.closePath();
+    ctx.fill();
+  }
 }
 
 function drawValleyWalls(ctx, cam, course) {
   const step = 46;
+  let band = 0;
   for (let z = cam.s + 8; z < cam.s + FAR; z += step) {
     const near = z;
     const far = z + step;
     const wallH = 42 + 24 * Math.sin(z * 0.004);
+    // Strata: every other band of rock is a shade darker, so the walls
+    // read as layered rock instead of one flat slab.
+    const left = band % 2 === 0 ? PALETTE.wallLeft : '#5d594f';
+    const right = band % 2 === 0 ? PALETTE.wallRight : '#524e44';
     quad(ctx,
       project(cam, -VALLEY_HALF, 0, near),
       project(cam, -VALLEY_HALF, 0, far),
       project(cam, -VALLEY_HALF - 85, wallH, far),
       project(cam, -VALLEY_HALF - 85, wallH, near),
-      PALETTE.wallLeft);
+      left);
     quad(ctx,
       project(cam, VALLEY_HALF, 0, near),
       project(cam, VALLEY_HALF, 0, far),
       project(cam, VALLEY_HALF + 85, wallH * 0.9, far),
       project(cam, VALLEY_HALF + 85, wallH * 0.9, near),
-      PALETTE.wallRight);
+      right);
+    band += 1;
   }
   // Pines on the walls, for scale.
   ctx.fillStyle = '#2f4430';
@@ -127,6 +177,12 @@ function drawValleyWalls(ctx, cam, course) {
   }
 }
 
+/** A tiny deterministic hash, so field dressing never changes mid-flight. */
+function fieldHash(field) {
+  const n = Math.abs(Math.floor(field.s0 * 31 + field.x0 * 17)) % 97;
+  return n;
+}
+
 function drawGround(ctx, cam, course) {
   const near = cam.s + 2;
   const far = cam.s + FAR;
@@ -137,19 +193,60 @@ function drawGround(ctx, cam, course) {
     project(cam, -190, 0, far),
     PALETTE.ground);
 
-  // Patchwork fields.
+  // Patchwork fields, each with a hedgerow border so the patchwork
+  // reads as fenced land and not as flat colour blocks.
   for (const field of course.fields) {
     if (field.s1 < cam.s || field.s0 > cam.s + FAR) continue;
-    quad(ctx,
-      project(cam, field.x0, 0, field.s0),
-      project(cam, field.x1, 0, field.s0),
-      project(cam, field.x1, 0, field.s1),
-      project(cam, field.x0, 0, field.s1),
-      field.colour);
+    const a = project(cam, field.x0, 0, field.s0);
+    const b = project(cam, field.x1, 0, field.s0);
+    const c = project(cam, field.x1, 0, field.s1);
+    const d = project(cam, field.x0, 0, field.s1);
+    quad(ctx, a, b, c, d, field.colour);
+    if (a && b && c && d) {
+      ctx.strokeStyle = 'rgba(20, 26, 16, 0.4)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.lineTo(c.x, c.y);
+      ctx.lineTo(d.x, d.y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    // Hay bales on some fields, a farmhouse on a few: the valley is
+    // worked land, and the details give the low flight its scale.
+    const hash = fieldHash(field);
+    if (hash < 34 && a && c) {
+      const bx = (a.x + c.x) / 2;
+      const by = (a.y + c.y) / 2;
+      const r = Math.max(2, 5 * b.scale);
+      ctx.fillStyle = '#c8a24a';
+      ctx.beginPath();
+      ctx.arc(bx, by, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(bx + r * 2.4, by + r * 0.8, r * 0.85, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    if (hash >= 90 && a) {
+      const hx = a.x + (c.x - a.x) * 0.2;
+      const hy = a.y + (c.y - a.y) * 0.2;
+      const w = Math.max(4, 10 * b.scale);
+      ctx.fillStyle = '#3a3230';
+      ctx.fillRect(hx - w / 2, hy - w * 0.7, w, w * 0.7);
+      ctx.fillStyle = '#b3542e';
+      ctx.beginPath();
+      ctx.moveTo(hx - w * 0.7, hy - w * 0.7);
+      ctx.lineTo(hx, hy - w * 1.3);
+      ctx.lineTo(hx + w * 0.7, hy - w * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
 
-  // The river, a blue S-bend down the floor. Segments right under the
-  // camera are skipped: at that range one quad would fill the screen.
+  // The river, a blue S-bend down the floor, with a warm sun glint
+  // along its sunward bank. Segments right under the camera are
+  // skipped: at that range one quad would fill the screen.
   const seg = 30;
   for (let s = Math.max(0, Math.floor(cam.s / seg) * seg); s < cam.s + FAR; s += seg) {
     if (s - cam.s < 26) continue;
@@ -161,16 +258,32 @@ function drawGround(ctx, cam, course) {
       project(cam, rx2 + 7, 0.2, s + seg),
       project(cam, rx2 - 7, 0.2, s + seg),
       PALETTE.river);
+    quad(ctx,
+      project(cam, rx + 2, 0.3, s),
+      project(cam, rx + 5, 0.3, s),
+      project(cam, rx2 + 5, 0.3, s + seg),
+      project(cam, rx2 + 2, 0.3, s + seg),
+      'rgba(255, 214, 150, 0.45)');
   }
 
-  // The lake, wide and still.
+  // The lake, wide and still, with a pale centre and a glint of sun.
   const lake = course.lake;
   const lp = project(cam, lake.x, 0.3, lake.s);
   if (lp && lake.s - cam.s > 4) {
-    ctx.fillStyle = PALETTE.lake;
+    const rw = lake.r * lp.scale;
+    const grad = ctx.createRadialGradient(lp.x, lp.y, 2, lp.x, lp.y, rw);
+    grad.addColorStop(0, '#7fb4d4');
+    grad.addColorStop(1, PALETTE.lake);
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.ellipse(lp.x, lp.y, lake.r * lp.scale, lake.r * lp.scale * 0.3, 0, 0, Math.PI * 2);
+    ctx.ellipse(lp.x, lp.y, rw, rw * 0.3, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 220, 160, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(lp.x - rw * 0.6, lp.y);
+    ctx.lineTo(lp.x + rw * 0.6, lp.y);
+    ctx.stroke();
   }
 
   // Runways: grey strips with a dashed centreline and threshold bars.
@@ -194,7 +307,7 @@ function drawGround(ctx, cam, course) {
   }
 }
 
-function drawRings(ctx, cam, course, nextRing, time) {
+function drawRings(ctx, cam, course, nextRing, time, hideLabels) {
   // Far rings first so near ones paint over them.
   const visible = course.rings
     .map((ring, i) => ({ ring, i }))
@@ -208,9 +321,16 @@ function drawRings(ctx, cam, course, nextRing, time) {
     const isNext = i === nextRing;
     const passed = ring.passed;
     const pulse = isNext ? 0.75 + 0.25 * Math.sin(time * 5) : 0.55;
+    const colour = passed ? PALETTE.ringPassed : isNext ? PALETTE.ringNext : PALETTE.ring;
     ctx.save();
+    // A soft outer glow first, so the gold reads as lit and not flat.
+    ctx.globalAlpha = passed ? 0.1 : pulse * 0.16;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = Math.max(4, rx * 0.24);
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, rx, rx * 0.94, 0, 0, Math.PI * 2);
+    ctx.stroke();
     ctx.globalAlpha = passed ? 0.35 : pulse;
-    ctx.strokeStyle = passed ? PALETTE.ringPassed : isNext ? PALETTE.ringNext : PALETTE.ring;
     ctx.lineWidth = Math.max(2.5, rx * 0.1);
     ctx.beginPath();
     ctx.ellipse(c.x, c.y, rx, rx * 0.94, 0, 0, Math.PI * 2);
@@ -221,11 +341,14 @@ function drawRings(ctx, cam, course, nextRing, time) {
     ctx.ellipse(c.x, c.y, rx * 0.88, rx * 0.82, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-    if (isNext && rx > 22) {
+    if (isNext && rx > 22 && !hideLabels) {
       const dist = Math.max(0, Math.round(ring.s - (cam.s + 16)));
-      ctx.fillStyle = PALETTE.ringNext;
       ctx.font = `600 ${Math.max(13, rx * 0.16)}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(16, 20, 30, 0.85)';
+      ctx.strokeText(`${dist} m`, c.x, c.y - rx - 8);
+      ctx.fillStyle = PALETTE.ringNext;
       ctx.fillText(`${dist} m`, c.x, c.y - rx - 8);
     }
   }
@@ -249,7 +372,27 @@ export function drawPlane(ctx, plane, time) {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(plane.bank * 0.5);
+  // A touch bigger in frame than before: she is the thing the eye
+  // lands on, and at contact-sheet size she was getting lost.
+  ctx.scale(1.12, 1.12);
   ctx.lineJoin = 'round';
+  ctx.strokeStyle = PALETTE.planeDark;
+  ctx.lineWidth = 2.5;
+
+  // A soft shadow under her, and faint wingtip trails behind her, so
+  // she reads as flying through air and not pasted on the sky.
+  ctx.fillStyle = 'rgba(10, 12, 18, 0.22)';
+  ctx.beginPath();
+  ctx.ellipse(0, 46, 64, 9, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(242, 234, 216, 0.35)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-90, 12);
+  ctx.lineTo(-102, 46);
+  ctx.moveTo(90, 12);
+  ctx.lineTo(102, 46);
+  ctx.stroke();
   ctx.strokeStyle = PALETTE.planeDark;
   ctx.lineWidth = 2.5;
 
@@ -336,17 +479,26 @@ function drawSpeedStreaks(ctx, speed, time) {
   }
 }
 
-/** Paint one frame of the flying world (no HUD, no screens). */
-export function drawWorld(ctx, course, flight, time) {
+/**
+ * Paint one frame of the flying world (no HUD, no screens).
+ * opts.hidePlane / opts.hideRingLabels are for the title frame, where
+ * the demo flight is only a backdrop: the plane would hide behind the
+ * mission cards and the next ring's distance label would leak through
+ * them, as it did in the first screenshots.
+ */
+export function drawWorld(ctx, course, flight, time, opts = {}) {
   const plane = flight.state.plane;
   const cam = cameraOf(plane);
   drawSky(ctx, cam, time);
+  drawDistantHaze(ctx);
   drawRidge(ctx, cam, course.ridgeFar, PALETTE.mountainFar, 880);
   drawRidge(ctx, cam, course.ridgeNear, PALETTE.mountainNear, 640);
   drawValleyWalls(ctx, cam, course);
   drawGround(ctx, cam, course);
-  drawRings(ctx, cam, course, flight.state.nextRing, time);
-  drawPlaneShadow(ctx, cam, plane);
-  drawPlane(ctx, plane, time);
+  drawRings(ctx, cam, course, flight.state.nextRing, time, opts.hideRingLabels);
+  if (!opts.hidePlane) {
+    drawPlaneShadow(ctx, cam, plane);
+    drawPlane(ctx, plane, time);
+  }
   drawSpeedStreaks(ctx, plane.speed, time);
 }

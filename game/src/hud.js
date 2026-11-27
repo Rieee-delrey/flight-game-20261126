@@ -244,7 +244,11 @@ export function drawPaused(ctx) {
 
 export function drawOver(ctx, flight) {
   const { state } = flight;
-  ctx.fillStyle = 'rgba(12, 16, 28, 0.55)';
+  // A lighter dim, and the panel over on the left: the first version
+  // centred a big dark box over the landed plane, so the end screenshot
+  // was mostly panel and the game behind it was a faint silhouette.
+  // Now the plane and the strip stay visible on the right of the panel.
+  ctx.fillStyle = 'rgba(12, 16, 28, 0.38)';
   ctx.fillRect(0, 0, FIELD.width, FIELD.height);
   const titles = {
     complete: 'COURSE COMPLETE',
@@ -254,12 +258,12 @@ export function drawOver(ctx, flight) {
   };
   const title = titles[state.outcome] || 'SORTIE OVER';
   const titleColour = state.outcome === 'crashed' ? PALETTE.red : PALETTE.amber;
-  panel(ctx, 360, 150, 560, 400);
-  label(ctx, title, 640, 210, 38, titleColour, 'center');
+  panel(ctx, 120, 150, 480, 400);
+  label(ctx, title, 360, 210, 38, titleColour, 'center');
   ctx.fillStyle = '#c9c2ae';
   ctx.font = `400 16px ${FONT}`;
   ctx.textAlign = 'center';
-  wrapText(ctx, state.reason, 400, 246, 480, 22);
+  wrapText(ctx, state.reason, 160, 246, 400, 22);
   const rows = [
     ['SCORE', String(state.score)],
     ['RINGS', `${state.ringsPassed} / ${state.ringsTotal}`],
@@ -269,10 +273,10 @@ export function drawOver(ctx, flight) {
   ];
   rows.forEach(([name, value], i) => {
     const y = 300 + i * 32;
-    label(ctx, name, 430, y, 15, PALETTE.cyan);
-    label(ctx, value, 850, y, 15, PALETTE.text, 'right');
+    label(ctx, name, 170, y, 15, PALETTE.cyan);
+    label(ctx, value, 550, y, 15, PALETTE.text, 'right');
   });
-  label(ctx, 'Press Enter or click to fly again', 640, 516, 17, PALETTE.amber, 'center');
+  label(ctx, 'Press Enter or click to fly again', 360, 516, 17, PALETTE.amber, 'center');
 }
 
 export function drawScreens(ctx, flight, best) {

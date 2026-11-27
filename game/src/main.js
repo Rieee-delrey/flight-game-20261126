@@ -112,7 +112,15 @@ function draw(flightToDraw, time, withHud = true) {
   ctx.fillStyle = '#10141e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   fitTransform();
-  drawWorld(ctx, course, flightToDraw, time);
+  // On the title screen the world is only a backdrop for the cards: hide
+  // the plane and the next ring's distance label, which used to show
+  // through the mission cards (a stray "420 m" over the title) and hide
+  // the plane behind the instruction lines. The staged title screenshot
+  // goes through here, not through drawTitleFrame.
+  const worldOpts = flightToDraw.state.screen === SCREEN_TITLE
+    ? { hidePlane: true, hideRingLabels: true }
+    : {};
+  drawWorld(ctx, course, flightToDraw, time, worldOpts);
   if (withHud && (flightToDraw.state.screen === SCREEN_FLY || flightToDraw.state.screen === SCREEN_PAUSED)) {
     drawHud(ctx, flightToDraw, time);
   }
@@ -229,13 +237,16 @@ let demoCourseCache = demo ? createCourse(seed, MISSIONS[0]) : null;
 
 function drawTitleFrame(time) {
   // Title draws the demo world with no HUD, then the title cards over it.
+  // The demo flight is only a backdrop here: hide its plane and the next
+  // ring's distance label, which used to show through the mission cards
+  // (a stray "420 m" over the title) and hide the plane behind the text.
   const savedCourse = course;
   course = demoCourseCache;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = '#10141e';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   fitTransform();
-  drawWorld(ctx, course, demo, time);
+  drawWorld(ctx, course, demo, time, { hidePlane: true, hideRingLabels: true });
   drawTitle(ctx, best);
   course = savedCourse;
 }
